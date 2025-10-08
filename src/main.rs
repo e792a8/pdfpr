@@ -1,5 +1,5 @@
 use clap::Parser;
-use eframe::egui::{self};
+use eframe::egui;
 use pdfium_render::prelude::*;
 use std::path::{Path, PathBuf};
 
@@ -25,8 +25,9 @@ fn main() {
 struct App {
     lr: f32,
     rud: f32,
+    lud: f32,
     args: Args,
-    document: Option<bool>,
+    pages: Option<Vec<egui::TextureHandle>>,
 }
 
 impl App {
@@ -38,19 +39,52 @@ impl App {
         Self {
             lr: 0.6,
             rud: 0.5,
+            lud: 0.6,
             args,
-            document: None,
+            pages: None,
         }
     }
 }
 
-fn load_pdf(file: &Path, password: Option<&str>) -> Result<(), PdfiumError> {
+fn load_pdf(
+    ctx: &egui::Context,
+    file: &Path,
+    password: Option<&str>,
+) -> Result<Vec<egui::TextureHandle>, PdfiumError> {
     let pdfium = Pdfium::default();
     let document = pdfium.load_pdf_from_file(file, password)?;
-    for page in document.pages().iter() {
-        todo!()
-    }
-    Ok(())
+    let render_config = PdfRenderConfig::new()
+        .set_maximum_height(2000)
+        .set_target_width(2000);
+    document
+        .pages()
+        .iter()
+        .enumerate()
+        .map(|(i, page)| {
+            Ok({
+                let image = page.render_with_config(&render_config)?.as_image();
+                let _size = egui::vec2(image.width() as f32, image.height() as f32);
+
+                // Convert DynamicImage to egui::ColorImage
+                let color_image = {
+                    let rgba = image.to_rgba8();
+                    let size = [rgba.width() as usize, rgba.height() as usize];
+                    let pixels = rgba
+                        .pixels()
+                        .map(|p| egui::Color32::from_rgba_unmultiplied(p[0], p[1], p[2], p[3]))
+                        .collect();
+                    egui::ColorImage::new(size, pixels)
+                };
+
+                // Upload to texture
+                ctx.load_texture(
+                    format!("page{i}"),
+                    color_image,
+                    egui::TextureOptions::default(),
+                )
+            })
+        })
+        .collect()
 }
 
 fn split_panel_h(ui: &mut egui::Ui, ratio: &mut f32) -> (egui::Ui, egui::Ui) {
@@ -71,11 +105,9 @@ fn split_panel_h(ui: &mut egui::Ui, ratio: &mut f32) -> (egui::Ui, egui::Ui) {
     );
 
     let handle_color = ui.visuals().widgets.active.bg_fill;
-    ui.painter().line_segment(
-        [
-            egui::pos2(center_x, total_rect.min.y),
-            egui::pos2(center_x, total_rect.max.y),
-        ],
+    ui.painter().vline(
+        center_x,
+        total_rect.min.y..=total_rect.max.y,
         egui::Stroke::new(1.0, handle_color),
     );
 
@@ -95,8 +127,16 @@ fn split_panel_h(ui: &mut egui::Ui, ratio: &mut f32) -> (egui::Ui, egui::Ui) {
     }
 
     (
-        ui.new_child(egui::UiBuilder::new().max_rect(left_rect)),
-        ui.new_child(egui::UiBuilder::new().max_rect(right_rect)),
+        ui.new_child(
+            egui::UiBuilder::new()
+                .id_salt("child_left")
+                .max_rect(left_rect),
+        ),
+        ui.new_child(
+            egui::UiBuilder::new()
+                .id_salt("child_right")
+                .max_rect(right_rect),
+        ),
     )
 }
 
@@ -118,11 +158,9 @@ fn split_panel_v(ui: &mut egui::Ui, ratio: &mut f32) -> (egui::Ui, egui::Ui) {
     );
 
     let handle_color = ui.visuals().widgets.active.bg_fill;
-    ui.painter().line_segment(
-        [
-            egui::pos2(total_rect.min.x, center_y),
-            egui::pos2(total_rect.max.x, center_y),
-        ],
+    ui.painter().hline(
+        total_rect.min.x..=total_rect.max.x,
+        center_y,
         egui::Stroke::new(1.0, handle_color),
     );
 
@@ -142,26 +180,60 @@ fn split_panel_v(ui: &mut egui::Ui, ratio: &mut f32) -> (egui::Ui, egui::Ui) {
     }
 
     (
-        ui.new_child(egui::UiBuilder::new().max_rect(top_rect)),
-        ui.new_child(egui::UiBuilder::new().max_rect(bot_rect)),
+        ui.new_child(
+            egui::UiBuilder::new()
+                .id_salt("child_up")
+                .max_rect(top_rect),
+        ),
+        ui.new_child(
+            egui::UiBuilder::new()
+                .id_salt("child_down")
+                .max_rect(bot_rect),
+        ),
     )
 }
 
+fn rect_fit(rect: egui::Rect, size: egui::Vec2) -> egui::Rect {
+    let rect_size = rect.size();
+    let fit_size = if size.x / size.y > rect_size.x / rect_size.y {
+        size * rect_size.x / size.x
+    } else {
+        size * rect_size.y / size.y
+    };
+    egui::Rect::from_center_size(rect.center(), fit_size)
+}
+
 impl eframe::App for App {
-    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         egui::CentralPanel::default().show(ctx, |ui| {
             let (mut left_ui, mut right_ui) = split_panel_h(ui, &mut self.lr);
-            if self.document.is_none() {
-                left_ui.label("No open PDF.");
-                if left_ui.button("Open PDF...").clicked() {
-                    if let Some(path) = rfd::FileDialog::new().pick_file() {
-                        load_pdf(&path, None).unwrap();
-                    }
-                }
-            }
             let (mut ru, mut rd) = split_panel_v(&mut right_ui, &mut self.rud);
+            let (mut lu, mut ld) = split_panel_v(&mut left_ui, &mut self.lud);
+
             ru.label("next slide");
             rd.label("notes");
+            ld.label("tools");
+            if self.pages.is_none() {
+                if let Some(path) = &self.args.file {
+                    self.pages = Some(load_pdf(ctx, path, self.args.password.as_deref()).unwrap());
+                }
+                left_ui.label("No open PDF.");
+                if left_ui.button("Open PDF...").clicked()
+                    && let Some(path) = rfd::FileDialog::new().pick_file()
+                {
+                    self.pages = Some(load_pdf(ctx, &path, None).unwrap());
+                }
+            } else {
+                egui::Frame::canvas(ui.style()).show(&mut lu, |ui| {
+                    // Show image
+                    let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+                    let page = &self.pages.as_ref().unwrap()[0];
+                    let page_size = page.size_vec2();
+                    let rect = rect_fit(ui.max_rect(), page_size);
+                    ui.painter()
+                        .image(page.id(), rect, uv, egui::Color32::WHITE);
+                });
+            }
         });
     }
 }
