@@ -26,6 +26,7 @@ struct App {
     lr: f32,
     rud: f32,
     lud: f32,
+    current_slide: usize,
     args: Args,
     pages: Option<Vec<egui::TextureHandle>>,
 }
@@ -40,6 +41,7 @@ impl App {
             lr: 0.6,
             rud: 0.5,
             lud: 0.6,
+            current_slide: 0,
             args,
             pages: None,
         }
@@ -203,6 +205,14 @@ fn rect_fit(rect: egui::Rect, size: egui::Vec2) -> egui::Rect {
     egui::Rect::from_center_size(rect.center(), fit_size)
 }
 
+fn put_page(ui: &egui::Ui, page: &egui::TextureHandle) {
+    let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+    let page_size = page.size_vec2();
+    let rect = rect_fit(ui.max_rect(), page_size);
+    ui.painter()
+        .image(page.id(), rect, uv, egui::Color32::WHITE);
+}
+
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         egui::CentralPanel::default().show(ctx, |ui| {
@@ -210,7 +220,6 @@ impl eframe::App for App {
             let (mut ru, mut rd) = split_panel_v(&mut right_ui, &mut self.rud);
             let (mut lu, mut ld) = split_panel_v(&mut left_ui, &mut self.lud);
 
-            ru.label("next slide");
             rd.label("notes");
             ld.label("tools");
             if self.pages.is_none() {
@@ -225,15 +234,29 @@ impl eframe::App for App {
                 }
             } else {
                 egui::Frame::canvas(ui.style()).show(&mut lu, |ui| {
-                    // Show image
-                    let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
-                    let page = &self.pages.as_ref().unwrap()[0];
-                    let page_size = page.size_vec2();
-                    let rect = rect_fit(ui.max_rect(), page_size);
-                    ui.painter()
-                        .image(page.id(), rect, uv, egui::Color32::WHITE);
+                    if let Some(page) = &self.pages.as_ref().unwrap().get(self.current_slide) {
+                        put_page(ui, page);
+                    }
+                });
+                egui::Frame::canvas(ui.style()).show(&mut ru, |ui| {
+                    if let Some(page) = &self.pages.as_ref().unwrap().get(self.current_slide + 1) {
+                        put_page(ui, page);
+                    }
                 });
             }
+            ld.horizontal(|ui| {
+                if ui.button("<").clicked() && self.current_slide > 0 {
+                    self.current_slide -= 1;
+                }
+                if ui.button(">").clicked()
+                    && self
+                        .pages
+                        .as_ref()
+                        .is_some_and(|pages| self.current_slide + 1 < pages.len())
+                {
+                    self.current_slide += 1;
+                }
+            })
         });
     }
 }
