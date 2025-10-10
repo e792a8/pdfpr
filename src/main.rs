@@ -27,8 +27,15 @@ struct App {
     rud: f32,
     lud: f32,
     current_slide: usize,
+    present_target: PresentTarget,
+    present_on: bool,
     args: Args,
     pages: Option<Vec<egui::TextureHandle>>,
+}
+
+#[derive(PartialEq, Eq)]
+enum PresentTarget {
+    Window,
 }
 
 impl App {
@@ -42,6 +49,8 @@ impl App {
             rud: 0.5,
             lud: 0.6,
             current_slide: 0,
+            present_target: PresentTarget::Window,
+            present_on: false,
             args,
             pages: None,
         }
@@ -221,7 +230,6 @@ impl eframe::App for App {
             let (mut lu, mut ld) = split_panel_v(&mut left_ui, &mut self.lud);
 
             rd.label("notes");
-            ld.label("tools");
             if self.pages.is_none() {
                 if let Some(path) = &self.args.file {
                     self.pages = Some(load_pdf(ctx, path, self.args.password.as_deref()).unwrap());
@@ -233,17 +241,60 @@ impl eframe::App for App {
                     self.pages = Some(load_pdf(ctx, &path, None).unwrap());
                 }
             } else {
-                egui::Frame::canvas(ui.style()).show(&mut lu, |ui| {
+                egui::Frame::new().show(&mut lu, |ui| {
                     if let Some(page) = &self.pages.as_ref().unwrap().get(self.current_slide) {
                         put_page(ui, page);
                     }
                 });
-                egui::Frame::canvas(ui.style()).show(&mut ru, |ui| {
+                egui::Frame::new().show(&mut ru, |ui| {
                     if let Some(page) = &self.pages.as_ref().unwrap().get(self.current_slide + 1) {
                         put_page(ui, page);
                     }
                 });
             }
+            ld.horizontal(|ui| {
+                ui.label("Present on:");
+                egui::ComboBox::from_id_salt("present_target")
+                    .selected_text(match self.present_target {
+                        PresentTarget::Window => "Window",
+                    })
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(
+                            &mut self.present_target,
+                            PresentTarget::Window,
+                            "Window",
+                        );
+                    });
+                if ui
+                    .button(if self.present_on { "Close" } else { "Open" })
+                    .clicked()
+                {
+                    self.present_on = !self.present_on
+                }
+                if self.present_on {
+                    ctx.show_viewport_immediate(
+                        egui::ViewportId::from_hash_of("presentation_window"),
+                        egui::ViewportBuilder::default().with_title("Presentation Window"),
+                        |ctx, _class| {
+                            let ui = egui::Ui::new(
+                                ctx.clone(),
+                                egui::Id::new("presentation_main"),
+                                egui::UiBuilder::default(),
+                            );
+                            ui.painter()
+                                .rect_filled(ui.clip_rect(), 0, egui::Color32::BLACK);
+                            if let Some(Some(page)) =
+                                &self.pages.as_ref().map(|v| v.get(self.current_slide))
+                            {
+                                put_page(&ui, page);
+                            }
+                            if ctx.input(|i| i.viewport().close_requested()) {
+                                self.present_on = false;
+                            }
+                        },
+                    );
+                }
+            });
             ld.horizontal(|ui| {
                 if ui.button("<").clicked() && self.current_slide > 0 {
                     self.current_slide -= 1;
