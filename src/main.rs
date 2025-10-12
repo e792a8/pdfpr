@@ -1,7 +1,10 @@
 use clap::Parser;
 use eframe::egui;
 use pdfium_render::prelude::*;
-use std::path::{Path, PathBuf};
+use std::{
+    fmt::Display,
+    path::{Path, PathBuf},
+};
 
 #[derive(clap::Parser)]
 #[command(about, version)]
@@ -29,6 +32,7 @@ struct App {
     current_slide: usize,
     present_target: PresentTarget,
     present_on: bool,
+    second_screen_notes_mode: SecondScreenNotesMode,
     args: Args,
     pages: Option<Vec<egui::TextureHandle>>,
 }
@@ -36,6 +40,60 @@ struct App {
 #[derive(PartialEq, Eq)]
 enum PresentTarget {
     Window,
+}
+
+impl Display for PresentTarget {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            PresentTarget::Window => write!(f, "window"),
+        }
+    }
+}
+
+#[derive(PartialEq, Eq)]
+enum SecondScreenNotesMode {
+    None,
+    Right,
+    Bottom,
+}
+
+impl SecondScreenNotesMode {
+    fn content_uv(&self) -> egui::Rect {
+        match self {
+            SecondScreenNotesMode::None => {
+                egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0))
+            }
+            SecondScreenNotesMode::Right => {
+                egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(0.5, 1.0))
+            }
+            SecondScreenNotesMode::Bottom => {
+                egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 0.5))
+            }
+        }
+    }
+    fn notes_uv(&self) -> egui::Rect {
+        match self {
+            SecondScreenNotesMode::None => {
+                egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0))
+            }
+            SecondScreenNotesMode::Right => {
+                egui::Rect::from_min_max(egui::pos2(0.5, 0.0), egui::pos2(1.0, 1.0))
+            }
+            SecondScreenNotesMode::Bottom => {
+                egui::Rect::from_min_max(egui::pos2(0.0, 0.5), egui::pos2(1.0, 1.0))
+            }
+        }
+    }
+}
+
+impl Display for SecondScreenNotesMode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            SecondScreenNotesMode::None => write!(f, "none"),
+            SecondScreenNotesMode::Right => write!(f, "right half"),
+            SecondScreenNotesMode::Bottom => write!(f, "bottom half"),
+        }
+    }
 }
 
 impl App {
@@ -51,6 +109,7 @@ impl App {
             current_slide: 0,
             present_target: PresentTarget::Window,
             present_on: false,
+            second_screen_notes_mode: SecondScreenNotesMode::None,
             args,
             pages: None,
         }
@@ -65,8 +124,8 @@ fn load_pdf(
     let pdfium = Pdfium::default();
     let document = pdfium.load_pdf_from_file(file, password)?;
     let render_config = PdfRenderConfig::new()
-        .set_maximum_height(2000)
-        .set_target_width(2000);
+        .set_maximum_height(2160)
+        .set_target_width(3840);
     document
         .pages()
         .iter()
@@ -214,10 +273,9 @@ fn rect_fit(rect: egui::Rect, size: egui::Vec2) -> egui::Rect {
     egui::Rect::from_center_size(rect.center(), fit_size)
 }
 
-fn put_page(ui: &egui::Ui, page: &egui::TextureHandle) {
-    let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+fn put_page(ui: &egui::Ui, page: &egui::TextureHandle, uv: egui::Rect) {
     let page_size = page.size_vec2();
-    let rect = rect_fit(ui.max_rect(), page_size);
+    let rect = rect_fit(ui.max_rect(), page_size * uv.size());
     ui.painter()
         .image(page.id(), rect, uv, egui::Color32::WHITE);
 }
@@ -229,7 +287,6 @@ impl eframe::App for App {
             let (mut ru, mut rd) = split_panel_v(&mut right_ui, &mut self.rud);
             let (mut lu, mut ld) = split_panel_v(&mut left_ui, &mut self.lud);
 
-            rd.label("notes");
             if self.pages.is_none() {
                 if let Some(path) = &self.args.file {
                     self.pages = Some(load_pdf(ctx, path, self.args.password.as_deref()).unwrap());
@@ -243,26 +300,31 @@ impl eframe::App for App {
             } else {
                 egui::Frame::new().show(&mut lu, |ui| {
                     if let Some(page) = &self.pages.as_ref().unwrap().get(self.current_slide) {
-                        put_page(ui, page);
+                        put_page(ui, page, self.second_screen_notes_mode.content_uv());
                     }
                 });
                 egui::Frame::new().show(&mut ru, |ui| {
                     if let Some(page) = &self.pages.as_ref().unwrap().get(self.current_slide + 1) {
-                        put_page(ui, page);
+                        put_page(ui, page, self.second_screen_notes_mode.content_uv());
                     }
                 });
+                if self.second_screen_notes_mode != SecondScreenNotesMode::None {
+                    egui::Frame::new().show(&mut rd, |ui| {
+                        if let Some(page) = &self.pages.as_ref().unwrap().get(self.current_slide) {
+                            put_page(ui, page, self.second_screen_notes_mode.notes_uv());
+                        }
+                    });
+                }
             }
             ld.horizontal(|ui| {
                 ui.label("Present on:");
                 egui::ComboBox::from_id_salt("present_target")
-                    .selected_text(match self.present_target {
-                        PresentTarget::Window => "Window",
-                    })
+                    .selected_text(self.present_target.to_string())
                     .show_ui(ui, |ui| {
                         ui.selectable_value(
                             &mut self.present_target,
                             PresentTarget::Window,
-                            "Window",
+                            PresentTarget::Window.to_string(),
                         );
                     });
                 if ui
@@ -286,7 +348,7 @@ impl eframe::App for App {
                             if let Some(Some(page)) =
                                 &self.pages.as_ref().map(|v| v.get(self.current_slide))
                             {
-                                put_page(&ui, page);
+                                put_page(&ui, page, self.second_screen_notes_mode.content_uv());
                             }
                             if ctx.input(|i| i.viewport().close_requested()) {
                                 self.present_on = false;
@@ -294,6 +356,28 @@ impl eframe::App for App {
                         },
                     );
                 }
+            });
+            ld.horizontal(|ui| {
+                ui.label("Second screen notes mode:");
+                egui::ComboBox::from_id_salt("second_screen_notes_mode")
+                    .selected_text(self.second_screen_notes_mode.to_string())
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(
+                            &mut self.second_screen_notes_mode,
+                            SecondScreenNotesMode::None,
+                            SecondScreenNotesMode::None.to_string(),
+                        );
+                        ui.selectable_value(
+                            &mut self.second_screen_notes_mode,
+                            SecondScreenNotesMode::Right,
+                            SecondScreenNotesMode::Right.to_string(),
+                        );
+                        ui.selectable_value(
+                            &mut self.second_screen_notes_mode,
+                            SecondScreenNotesMode::Bottom,
+                            SecondScreenNotesMode::Bottom.to_string(),
+                        );
+                    });
             });
             ld.horizontal(|ui| {
                 if ui.button("<").clicked() && self.current_slide > 0 {
