@@ -39,13 +39,15 @@ struct App {
 
 #[derive(PartialEq, Eq)]
 enum PresentTarget {
-    Window,
+    Windowed,
+    Fullscreen,
 }
 
 impl Display for PresentTarget {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            PresentTarget::Window => write!(f, "window"),
+            PresentTarget::Windowed => write!(f, "windowed"),
+            PresentTarget::Fullscreen => write!(f, "full screen"),
         }
     }
 }
@@ -107,7 +109,7 @@ impl App {
             rud: 0.5,
             lud: 0.6,
             current_slide: 0,
-            present_target: PresentTarget::Window,
+            present_target: PresentTarget::Windowed,
             present_on: false,
             second_screen_notes_mode: SecondScreenNotesMode::None,
             args,
@@ -323,8 +325,13 @@ impl eframe::App for App {
                     .show_ui(ui, |ui| {
                         ui.selectable_value(
                             &mut self.present_target,
-                            PresentTarget::Window,
-                            PresentTarget::Window.to_string(),
+                            PresentTarget::Windowed,
+                            PresentTarget::Windowed.to_string(),
+                        );
+                        ui.selectable_value(
+                            &mut self.present_target,
+                            PresentTarget::Fullscreen,
+                            PresentTarget::Fullscreen.to_string(),
                         );
                     });
                 if ui
@@ -334,9 +341,14 @@ impl eframe::App for App {
                     self.present_on = !self.present_on
                 }
                 if self.present_on {
+                    let mut builder =
+                        egui::ViewportBuilder::default().with_title("Presentation Window");
+                    if self.present_target == PresentTarget::Fullscreen {
+                        builder = builder.with_fullscreen(true);
+                    }
                     ctx.show_viewport_immediate(
                         egui::ViewportId::from_hash_of("presentation_window"),
-                        egui::ViewportBuilder::default().with_title("Presentation Window"),
+                        builder,
                         |ctx, _class| {
                             let ui = egui::Ui::new(
                                 ctx.clone(),
