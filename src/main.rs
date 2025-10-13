@@ -30,26 +30,13 @@ struct App {
     rud: f32,
     lud: f32,
     current_slide: usize,
-    present_target: PresentTarget,
     present_on: bool,
+    present_full_screen: bool,
     second_screen_notes_mode: SecondScreenNotesMode,
+    laser_on: bool,
+    laser_pos: Option<egui::Vec2>,
     args: Args,
     pages: Option<Vec<egui::TextureHandle>>,
-}
-
-#[derive(PartialEq, Eq)]
-enum PresentTarget {
-    Windowed,
-    Fullscreen,
-}
-
-impl Display for PresentTarget {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            PresentTarget::Windowed => write!(f, "windowed"),
-            PresentTarget::Fullscreen => write!(f, "full screen"),
-        }
-    }
 }
 
 #[derive(PartialEq, Eq)]
@@ -109,9 +96,11 @@ impl App {
             rud: 0.5,
             lud: 0.6,
             current_slide: 0,
-            present_target: PresentTarget::Windowed,
             present_on: false,
+            present_full_screen: false,
             second_screen_notes_mode: SecondScreenNotesMode::None,
+            laser_on: false,
+            laser_pos: None,
             args,
             pages: None,
         }
@@ -275,11 +264,12 @@ fn rect_fit(rect: egui::Rect, size: egui::Vec2) -> egui::Rect {
     egui::Rect::from_center_size(rect.center(), fit_size)
 }
 
-fn put_page(ui: &egui::Ui, page: &egui::TextureHandle, uv: egui::Rect) {
+fn put_page(ui: &egui::Ui, page: &egui::TextureHandle, uv: egui::Rect) -> egui::Rect {
     let page_size = page.size_vec2();
     let rect = rect_fit(ui.max_rect(), page_size * uv.size());
     ui.painter()
         .image(page.id(), rect, uv, egui::Color32::WHITE);
+    rect
 }
 
 impl eframe::App for App {
@@ -302,7 +292,26 @@ impl eframe::App for App {
             } else {
                 egui::Frame::new().show(&mut lu, |ui| {
                     if let Some(page) = &self.pages.as_ref().unwrap().get(self.current_slide) {
-                        put_page(ui, page, self.second_screen_notes_mode.content_uv());
+                        let page_rect =
+                            put_page(ui, page, self.second_screen_notes_mode.content_uv());
+                        if self.laser_on
+                            && let Some(pos) = ui
+                                .interact(
+                                    page_rect,
+                                    egui::Id::new("preview_pointer"),
+                                    egui::Sense::all(),
+                                )
+                                .hover_pos()
+                        {
+                            ui.painter().circle_filled(
+                                pos,
+                                6.0,
+                                egui::Color32::RED.linear_multiply(0.6),
+                            );
+                            self.laser_pos = Some((pos - page_rect.min) / page_rect.size());
+                        } else {
+                            self.laser_pos = None;
+                        }
                     }
                 });
                 egui::Frame::new().show(&mut ru, |ui| {
@@ -319,33 +328,21 @@ impl eframe::App for App {
                 }
             }
             ld.horizontal(|ui| {
-                ui.label("Present on:");
-                egui::ComboBox::from_id_salt("present_target")
-                    .selected_text(self.present_target.to_string())
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(
-                            &mut self.present_target,
-                            PresentTarget::Windowed,
-                            PresentTarget::Windowed.to_string(),
-                        );
-                        ui.selectable_value(
-                            &mut self.present_target,
-                            PresentTarget::Fullscreen,
-                            PresentTarget::Fullscreen.to_string(),
-                        );
-                    });
+                ui.label("Present:");
                 if ui
-                    .button(if self.present_on { "Close" } else { "Open" })
+                    .button(if self.present_on { "close" } else { "open" })
                     .clicked()
                 {
+                    self.present_full_screen = false;
                     self.present_on = !self.present_on
                 }
+                if ui.button("full screen").clicked() {
+                    self.present_full_screen = true;
+                }
                 if self.present_on {
-                    let mut builder =
-                        egui::ViewportBuilder::default().with_title("Presentation Window");
-                    if self.present_target == PresentTarget::Fullscreen {
-                        builder = builder.with_fullscreen(true);
-                    }
+                    let builder = egui::ViewportBuilder::default()
+                        .with_title("Presentation Window")
+                        .with_fullscreen(self.present_full_screen);
                     ctx.show_viewport_immediate(
                         egui::ViewportId::from_hash_of("presentation_window"),
                         builder,
@@ -360,7 +357,16 @@ impl eframe::App for App {
                             if let Some(Some(page)) =
                                 &self.pages.as_ref().map(|v| v.get(self.current_slide))
                             {
-                                put_page(&ui, page, self.second_screen_notes_mode.content_uv());
+                                let page_rect =
+                                    put_page(&ui, page, self.second_screen_notes_mode.content_uv());
+                                if let Some(laser_pos) = self.laser_pos {
+                                    let pos = page_rect.min + laser_pos * page_rect.size();
+                                    ui.painter().circle_filled(
+                                        pos,
+                                        6.0,
+                                        egui::Color32::RED.linear_multiply(0.6),
+                                    );
+                                }
                             }
                             if ctx.input(|i| i.viewport().close_requested()) {
                                 self.present_on = false;
@@ -392,6 +398,15 @@ impl eframe::App for App {
                     });
             });
             ld.horizontal(|ui| {
+                ui.label("Laser:");
+                if ui
+                    .button(if self.laser_on { "turn off" } else { "turn on" })
+                    .clicked()
+                {
+                    self.laser_on = !self.laser_on;
+                }
+            });
+            ld.horizontal(|ui| {
                 if ui.button("<").clicked() && self.current_slide > 0 {
                     self.current_slide -= 1;
                 }
@@ -403,7 +418,7 @@ impl eframe::App for App {
                 {
                     self.current_slide += 1;
                 }
-            })
+            });
         });
     }
 }
