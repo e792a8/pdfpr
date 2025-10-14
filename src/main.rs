@@ -26,9 +26,6 @@ fn main() {
 }
 
 struct App {
-    lr: f32,
-    rud: f32,
-    lud: f32,
     current_slide: usize,
     present_on: bool,
     present_full_screen: bool,
@@ -92,9 +89,6 @@ impl App {
         // Use the cc.gl (a glow::Context) to create graphics shaders and buffers that you can use
         // for e.g. egui::PaintCallback.
         Self {
-            lr: 0.6,
-            rud: 0.5,
-            lud: 0.6,
             current_slide: 0,
             present_on: false,
             present_full_screen: false,
@@ -148,110 +142,98 @@ fn load_pdf(
         .collect()
 }
 
-fn split_panel_h(ui: &mut egui::Ui, ratio: &mut f32) -> (egui::Ui, egui::Ui) {
+fn split_panel(ui: &mut egui::Ui, default_ratio: f32, v: bool) -> (egui::Ui, egui::Ui) {
+    let ratio_id = ui.id().with("split_panel_ratio");
+    let ratio = ui.data(|d| d.get_temp(ratio_id).unwrap_or(default_ratio));
+
     let total_rect = ui.max_rect();
     let handle_width = 12.0;
 
-    let panel_width = total_rect.width();
-    let center_x = total_rect.left() + panel_width * *ratio;
-    let left_x = center_x - handle_width / 2.0;
-    let right_x = center_x + handle_width / 2.0;
+    let panel_len = if v {
+        total_rect.height()
+    } else {
+        total_rect.width()
+    };
+    let pos_center = if v {
+        total_rect.top() + panel_len * ratio
+    } else {
+        total_rect.left() + panel_len * ratio
+    };
+    let pos_min = pos_center - handle_width / 2.0;
+    let pos_max = pos_center + handle_width / 2.0;
 
-    let left_rect = total_rect.split_left_right_at_x(left_x).0;
-    let right_rect = total_rect.split_left_right_at_x(right_x).1;
+    let rect_lo = if v {
+        total_rect.with_max_y(pos_min)
+    } else {
+        total_rect.with_max_x(pos_min)
+    };
+    let rect_hi = if v {
+        total_rect.with_min_y(pos_max)
+    } else {
+        total_rect.with_min_x(pos_max)
+    };
 
-    let handle_rect = egui::Rect::from_min_max(
-        egui::pos2(left_x, total_rect.min.y),
-        egui::pos2(right_x, total_rect.max.y),
-    );
+    let handle_rect = if v {
+        egui::Rect::from_min_max(
+            egui::pos2(total_rect.min.x, pos_min),
+            egui::pos2(total_rect.max.x, pos_max),
+        )
+    } else {
+        egui::Rect::from_min_max(
+            egui::pos2(pos_min, total_rect.min.y),
+            egui::pos2(pos_max, total_rect.max.y),
+        )
+    };
 
     let handle_color = ui.visuals().widgets.active.bg_fill;
-    ui.painter().vline(
-        center_x,
-        total_rect.min.y..=total_rect.max.y,
-        egui::Stroke::new(1.0, handle_color),
-    );
+    let stroke = egui::Stroke::new(1.0, handle_color);
+    if v {
+        ui.painter()
+            .hline(total_rect.min.x..=total_rect.max.x, pos_center, stroke);
+    } else {
+        ui.painter()
+            .vline(pos_center, total_rect.min.y..=total_rect.max.y, stroke);
+    }
 
     if ui
         .interact(
             handle_rect,
-            ui.id().with("split_handle"),
+            ui.id().with("split_panel_handle"),
             egui::Sense::drag(),
         )
         .dragged()
     {
-        ui.input(|input| {
-            *ratio = ((input.pointer.hover_pos().unwrap().x - total_rect.min.x)
-                / total_rect.width())
-            .clamp(0.1, 0.9);
+        let ratio = ui.input(|input| {
+            if v {
+                (input.pointer.hover_pos().unwrap().y - total_rect.min.y) / total_rect.height()
+            } else {
+                (input.pointer.hover_pos().unwrap().x - total_rect.min.x) / total_rect.width()
+            }
+            .clamp(0.1, 0.9)
         });
+        ui.data_mut(|d| d.insert_temp(ratio_id, ratio));
     }
 
     (
         ui.new_child(
             egui::UiBuilder::new()
-                .id_salt("child_left")
-                .max_rect(left_rect),
+                .id_salt("split_panel_child_lo")
+                .max_rect(rect_lo),
         ),
         ui.new_child(
             egui::UiBuilder::new()
-                .id_salt("child_right")
-                .max_rect(right_rect),
+                .id_salt("split_panel_child_hi")
+                .max_rect(rect_hi),
         ),
     )
 }
 
-fn split_panel_v(ui: &mut egui::Ui, ratio: &mut f32) -> (egui::Ui, egui::Ui) {
-    let total_rect = ui.max_rect();
-    let handle_height = 12.0;
+fn split_panel_h(ui: &mut egui::Ui, default_ratio: f32) -> (egui::Ui, egui::Ui) {
+    split_panel(ui, default_ratio, false)
+}
 
-    let panel_height = total_rect.height();
-    let center_y = total_rect.top() + panel_height * *ratio;
-    let top_y = center_y - handle_height / 2.0;
-    let bot_y = center_y + handle_height / 2.0;
-
-    let top_rect = total_rect.split_top_bottom_at_y(top_y).0;
-    let bot_rect = total_rect.split_top_bottom_at_y(bot_y).1;
-
-    let handle_rect = egui::Rect::from_min_max(
-        egui::pos2(total_rect.min.x, top_y),
-        egui::pos2(total_rect.max.x, bot_y),
-    );
-
-    let handle_color = ui.visuals().widgets.active.bg_fill;
-    ui.painter().hline(
-        total_rect.min.x..=total_rect.max.x,
-        center_y,
-        egui::Stroke::new(1.0, handle_color),
-    );
-
-    if ui
-        .interact(
-            handle_rect,
-            ui.id().with("split_handle"),
-            egui::Sense::drag(),
-        )
-        .dragged()
-    {
-        ui.input(|input| {
-            *ratio = ((input.pointer.hover_pos().unwrap().y - total_rect.min.y)
-                / total_rect.height())
-            .clamp(0.1, 0.9);
-        });
-    }
-
-    (
-        ui.new_child(
-            egui::UiBuilder::new()
-                .id_salt("child_up")
-                .max_rect(top_rect),
-        ),
-        ui.new_child(
-            egui::UiBuilder::new()
-                .id_salt("child_down")
-                .max_rect(bot_rect),
-        ),
-    )
+fn split_panel_v(ui: &mut egui::Ui, default_ratio: f32) -> (egui::Ui, egui::Ui) {
+    split_panel(ui, default_ratio, true)
 }
 
 fn rect_fit(rect: egui::Rect, size: egui::Vec2) -> egui::Rect {
@@ -275,9 +257,9 @@ fn put_page(ui: &egui::Ui, page: &egui::TextureHandle, uv: egui::Rect) -> egui::
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         egui::CentralPanel::default().show(ctx, |ui| {
-            let (mut left_ui, mut right_ui) = split_panel_h(ui, &mut self.lr);
-            let (mut ru, mut rd) = split_panel_v(&mut right_ui, &mut self.rud);
-            let (mut lu, mut ld) = split_panel_v(&mut left_ui, &mut self.lud);
+            let (mut left_ui, mut right_ui) = split_panel_h(ui, 0.6);
+            let (mut ru, mut rd) = split_panel_v(&mut right_ui, 0.5);
+            let (mut lu, mut ld) = split_panel_v(&mut left_ui, 0.6);
 
             if self.pages.is_none() {
                 if let Some(path) = &self.args.file {
